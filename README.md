@@ -67,6 +67,44 @@ python -m earthquake_pipeline transform --raw-file data/fixtures/synthetic_malfo
 
 If the same ID appears more than once in one response, the revision with the newest `updated` wins, whatever order the records arrive in. Re-transforming a raw file replaces its outputs rather than adding copies. `data/processed/` is git-ignored.
 
+## Milestone 4: loading and reporting (DuckDB + SQL)
+
+```bash
+python -m earthquake_pipeline load --date 2026-11-20          # every clean file for that day → data/warehouse/earthquakes.duckdb
+python -m earthquake_pipeline report --date 2026-11-20        # one UTC day; omit --date for all loaded days
+
+# Synthetic data goes to a separate database, so it never mixes with real events:
+python -m earthquake_pipeline load --path data/processed/adhoc/synthetic_malformed.clean.jsonl   # → adhoc.duckdb
+python -m earthquake_pipeline report --db data/warehouse/adhoc.duckdb
+```
+
+**Tables** (`src/earthquake_pipeline/load.py`):
+
+| Table | Key | Holds |
+|---|---|---|
+| `events` | `event_id` | one row per event: its newest known revision |
+| `quarantine` | (`source_file`, `feature_index`) | rejected records with reasons and original JSON |
+| `load_runs` | – | one row per load: counts and elapsed time (an audit log) |
+
+**Idempotent loading:** each clean file is staged in a temporary table and compared with `events`:
+
+| Incoming vs stored `updated_at` | Action | Counted as |
+|---|---|---|
+| ID not stored yet | insert | `inserted` |
+| newer | replace the stored row | `updated` |
+| equal | keep stored row | `unchanged` |
+| older | keep stored row | `stale_skipped` |
+
+Each file loads in a single transaction, so a failure leaves the database exactly as it was. Every connection runs `SET TimeZone = 'UTC'`: `TIMESTAMPTZ` stores an instant, but the session time zone controls how it is displayed and how days are cut. Timestamps leave DuckDB as formatted text, which avoids an extra `pytz` dependency that DuckDB needs to return timezone-aware Python datetimes.
+
+**Reports** (`src/earthquake_pipeline/report.py`), all computed in SQL:
+
+- Counts and magnitude summary per `event_type`, plus an `ALL TYPES` total (`GROUP BY ROLLUP`). Missing magnitudes are counted separately and excluded from min/avg/median/max.
+- The ten largest events by magnitude (ties broken by time, then ID).
+- Quarantined record count.
+
+Printed to the terminal and written to `reports/<database>/<day or all>/summary.csv` and `largest_events.csv`. `reports/` and `*.duckdb` are git-ignored.
+
 ## Learning journal
 
 - **Decision:** begin with a local, synthetic GeoJSON response so parsing work and tests never depend on network availability.
@@ -86,4 +124,14 @@ If the same ID appears more than once in one response, the revision with the new
   - **Decision:** keep `type`, because the real data mixes earthquakes (297) with quarry blasts (5) and explosions (5). Reports can filter on it later.
   - **Decision:** within one file, the newest `updated` wins. Milestone 4 applies the same rule across runs in DuckDB.
   - **Result:** 50 tests passed (33 new). Synthetic malformed fixture: 8 in → 2 clean (1 with magnitude not reported), 4 quarantined with reasons, 2 duplicate revisions dropped. Real 2026-11-20 file: 307 in → 307 clean, 0 quarantined, 0 duplicates, window check on.
-- **Next:** Milestone 4, loading and reporting: idempotent DuckDB loads keyed on event ID (an older revision never overwrites a newer one), SQL summaries, a CSV file and a terminal report.
+- **Milestone 3 review:** the learner answered both questions correctly. Silent coercion hides contract breaks; list position is not a fact about the record, `updated` is.
+- **2026-11-30 — Milestone 4.**
+  - **Decision:** stage, classify, then `UPDATE … WHERE newer` + `INSERT … WHERE NOT EXISTS`, rather than one opaque upsert, so every load reports inserted/updated/unchanged/stale counts.
+  - **Decision:** on equal `updated_at`, keep the stored row (same tie rule as transform).
+  - **Decision:** no `pytz`. DuckDB 2.0.0 requires it to return `TIMESTAMPTZ` values as Python datetimes, so SQL formats timestamps as text instead. Pin the session to UTC; a check showed the same stored instant printing as `18:07 -06` in a Chicago-time session.
+  - **Decision:** synthetic files load into `adhoc.duckdb`, and reports go into per-database folders, so fake data can't contaminate or overwrite real results.
+  - **Result:** 64 tests passed (14 new). Real 2026-11-20: first load 307 inserted; identical rerun 307 unchanged, table still 307.
+  - **Real revisions:** re-extracting 2026-11-20 on 2026-11-30 returned 324 events, giving 17 inserted (added to the catalog late) and 3 updated. Replaying the 2026-11-23 file afterwards: 3 stale skipped, newer rows kept. The 3 revisions changed `updated` but not magnitude or place, so USGS revised fields we don't store.
+  - **Real report (324 events):** 314 earthquakes, 5 explosions, 5 quarry blasts; magnitude min −1.26, mean 1.74, median 1.6, max 5.6 (`us6000uc4v`, southeast of the Loyalty Islands); 0 quarantined.
+- **Milestone 4 review:** the learner answered both questions correctly. A failed load must roll back completely so reports never show half a batch and retries start from a known state, while the raw file remains the safety net. `avg(magnitude)` skips NULLs because "not reported" isn't zero, and reports should show reported and missing counts next to the average. (Caveat discussed: that only works if magnitudes are missing at random.)
+- **Next:** Milestone 5, the end-to-end guide: one `run` command, failure and revision walkthroughs, architecture diagram, data dictionary, and the complete command reference.

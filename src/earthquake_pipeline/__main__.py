@@ -22,7 +22,9 @@ from earthquake_pipeline.extract import (
     ExtractionError,
     extract_day,
 )
+from earthquake_pipeline.load import clean_files_for_day, connect, load_clean_file
 from earthquake_pipeline.parser import parse_feature_collection
+from earthquake_pipeline.report import format_report, run_report
 from earthquake_pipeline.transform import (
     latest_ok_raw_file,
     read_raw,
@@ -34,6 +36,10 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = PROJECT_ROOT / "data" / "fixtures" / "synthetic_earthquakes.geojson"
 DEFAULT_RAW_DIR = PROJECT_ROOT / "data" / "raw"
 DEFAULT_PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
+DEFAULT_DB = PROJECT_ROOT / "data" / "warehouse" / "earthquakes.duckdb"
+# Synthetic/ad-hoc files go to a separate database so they never mix with real data.
+ADHOC_DB = PROJECT_ROOT / "data" / "warehouse" / "adhoc.duckdb"
+DEFAULT_REPORTS_DIR = PROJECT_ROOT / "reports"
 
 logger = logging.getLogger("earthquake_pipeline")
 
@@ -81,7 +87,72 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--raw-file", type=Path, help="transform one specific raw file")
     transform.add_argument("--raw-dir", type=Path, default=DEFAULT_RAW_DIR)
     transform.add_argument("--processed-dir", type=Path, default=DEFAULT_PROCESSED_DIR)
+
+    load = commands.add_parser("load", help="load clean + quarantine files into DuckDB")
+    load_source = load.add_mutually_exclusive_group(required=True)
+    load_source.add_argument(
+        "--date", type=date.fromisoformat, help="load every clean file for this UTC day"
+    )
+    load_source.add_argument(
+        "--path", type=Path, help="load one *.clean.jsonl file (default db: adhoc.duckdb)"
+    )
+    load.add_argument("--processed-dir", type=Path, default=DEFAULT_PROCESSED_DIR)
+    load.add_argument("--db", type=Path, help=f"default: {DEFAULT_DB.name} for --date")
+
+    report = commands.add_parser("report", help="print SQL reports and write CSV files")
+    report.add_argument(
+        "--date", type=date.fromisoformat, help="limit to one UTC day (default: all days)"
+    )
+    report.add_argument("--db", type=Path, default=DEFAULT_DB)
+    report.add_argument("--reports-dir", type=Path, default=DEFAULT_REPORTS_DIR)
     return parser
+
+
+def run_load(args: argparse.Namespace) -> int:
+    db_path = args.db or (DEFAULT_DB if args.date else ADHOC_DB)
+    try:
+        files = [args.path] if args.path else clean_files_for_day(
+            args.processed_dir, args.date.isoformat()
+        )
+        if args.path and not args.path.exists():
+            raise FileNotFoundError(f"{args.path} does not exist")
+        con = connect(db_path)
+        try:
+            results = [load_clean_file(con, path) for path in files]
+            [total] = con.execute("SELECT count(*) FROM events").fetchone()
+        finally:
+            con.close()
+    except (OSError, ValueError) as error:
+        logger.error("Load failed: %s", error)
+        return 1
+
+    print(f"Database: {db_path}")
+    for r in results:
+        print(
+            f"{r.clean_file}: {r.rows_in} in → inserted {r.inserted}, updated {r.updated}, "
+            f"unchanged {r.unchanged}, stale skipped {r.stale_skipped}; "
+            f"quarantine {r.quarantine_rows_in} in → {r.quarantine_inserted} new; "
+            f"{r.elapsed_seconds:.2f}s"
+        )
+    print(f"Events now in database: {total}")
+    return 0
+
+
+def run_report_command(args: argparse.Namespace) -> int:
+    if not args.db.exists():
+        logger.error("No database at %s; run `load` first", args.db)
+        return 1
+    con = connect(args.db)
+    try:
+        # One folder per database, so synthetic reports never overwrite real ones.
+        report, paths = run_report(con, args.reports_dir / args.db.stem, args.date)
+    finally:
+        con.close()
+    print(format_report(report))
+    print()
+    for path in paths:
+        print(f"CSV written: {path}")
+    return 0
 
 
 def run_transform(args: argparse.Namespace) -> int:
@@ -127,6 +198,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "transform":
         return run_transform(args)
+    if args.command == "load":
+        return run_load(args)
+    if args.command == "report":
+        return run_report_command(args)
 
     try:
         result = extract_day(
