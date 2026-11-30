@@ -1,0 +1,55 @@
+{
+  "type": "FeatureCollection",
+  "metadata": {
+    "title": "SYNTHETIC TRAINING FIXTURE - DELIBERATELY MALFORMED - NOT REAL USGS OBSERVATIONS"
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "id": "synthetic-good-001",
+      "properties": {"mag": 3.1, "place": "Example Valley (synthetic)", "time": 1700000000000, "updated": 1700000010000, "type": "earthquake"},
+      "geometry": {"type": "Point", "coordinates": [-120.5, 36.2, 9.0]}
+    },
+    {
+      "type": "Feature",
+      "id": "synthetic-good-001",
+      "properties": {"mag": 3.3, "place": "Example Valley (synthetic, revised)", "time": 1700000000000, "updated": 1700000090000, "type": "earthquake"},
+      "geometry": {"type": "Point", "coordinates": [-120.5, 36.2, 8.7]}
+    },
+    {
+      "type": "Feature",
+      "id": "synthetic-good-001",
+      "properties": {"mag": 3.0, "place": "Example Valley (synthetic, stale)", "time": 1700000000000, "updated": 1700000005000, "type": "earthquake"},
+      "geometry": {"type": "Point", "coordinates": [-120.5, 36.2, 9.4]}
+    },
+    {
+      "type": "Feature",
+      "id": "synthetic-nomag-002",
+      "properties": {"mag": null, "place": "Example Ridge (synthetic)", "time": 1700000020000, "updated": 1700000030000, "type": "earthquake"},
+      "geometry": {"type": "Point", "coordinates": [-150.0, 20.0, -1.5]}
+    },
+    {
+      "type": "Feature",
+      "id": "synthetic-badmag-003",
+      "properties": {"mag": "big", "place": "Example Bay (synthetic)", "time": 1700000040000, "updated": 1700000050000, "type": "earthquake"},
+      "geometry": {"type": "Point", "coordinates": [140.0, 35.0, 30.0]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"mag": 2.0, "place": "Example Plain (synthetic)", "time": 1700000060000, "updated": 1700000070000, "type": "earthquake"},
+      "geometry": {"type": "Point", "coordinates": [10.0, 45.0, 5.0]}
+    },
+    {
+      "type": "Feature",
+      "id": "synthetic-badlat-004",
+      "properties": {"mag": 2.5, "place": "Example Pole (synthetic)", "time": 1700000080000, "updated": 1700000085000, "type": "earthquake"},
+      "geometry": {"type": "Point", "coordinates": [0.0, 95.0, 10.0]}
+    },
+    {
+      "type": "Feature",
+      "id": "synthetic-notime-005",
+      "properties": {"mag": 1.2, "place": "Example Coast (synthetic)", "updated": 1700000095000, "type": "earthquake"},
+      "geometry": {"type": "Point", "coordinates": [-70.0, -33.0]}
+    }
+  ]
+}

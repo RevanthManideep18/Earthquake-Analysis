@@ -19,6 +19,7 @@ class Earthquake:
     longitude: float
     latitude: float
     depth_km: float
+    event_type: str | None = None  # e.g. "earthquake", "quarry blast", "explosion"
 
 
 def _milliseconds_to_utc(value: int | float) -> datetime:
@@ -47,6 +48,7 @@ def parse_feature_collection(payload: dict[str, Any]) -> list[Earthquake]:
                 longitude=float(longitude),
                 latitude=float(latitude),
                 depth_km=float(depth_km),
+                event_type=properties.get("type"),
             )
         )
     return events

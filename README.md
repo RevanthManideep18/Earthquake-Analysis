@@ -44,6 +44,29 @@ What it does, in `src/earthquake_pipeline/extract.py`:
 - **Raw preservation:** every response is saved byte-for-byte to `data/raw/<day>/usgs_<day>_retrieved_<timestamp>.geojson`, with a `.meta.json` file holding the source URL, requested start/end, retrieval time (UTC), HTTP status, attempts, event count, byte count, SHA-256 and outcome. Bad or truncated responses are saved too, with the problem recorded, then the run exits with status 1. Files are never overwritten; each run gets a new timestamp. `data/raw/` is git-ignored.
 - **Logging:** request URL, retries, event count and elapsed time.
 
+## Milestone 3: transformation (validate and quarantine)
+
+```bash
+python -m earthquake_pipeline transform --date 2026-11-20      # newest successful extraction of that day
+python -m earthquake_pipeline transform --raw-file data/fixtures/synthetic_malformed.geojson
+```
+
+`src/earthquake_pipeline/transform.py` checks every record and writes two [JSON Lines](https://jsonlines.org/) files to `data/processed/<day>/` (or `data/processed/adhoc/` for `--raw-file`):
+
+- `*.clean.jsonl`: one valid event per line.
+- `*.quarantine.jsonl`: one rejected record per line, with **every** reason and the original record unchanged.
+
+| Field | Rule | Unit / note |
+|---|---|---|
+| `id` | required, non-empty text | USGS event ID |
+| `time`, `updated` | required numbers; `updated` ≥ `time`; `time` inside the requested day when extraction metadata exists | epoch **milliseconds** → aware UTC datetime |
+| longitude, latitude | required; −180..180 and −90..90 | decimal degrees |
+| depth | required; −10..1000 | **kilometers**; negative means above sea level and is valid |
+| `mag` | `null`/absent → kept as `None` (*not reported*); non-number, NaN or outside −2..10 → quarantined (*invalid*) | magnitude has no unit; scale varies by `magType` |
+| `place`, `type` | optional text | `type` is e.g. `earthquake`, `quarry blast`, `explosion` |
+
+If the same ID appears more than once in one response, the revision with the newest `updated` wins, whatever order the records arrive in. Re-transforming a raw file replaces its outputs rather than adding copies. `data/processed/` is git-ignored.
+
 ## Learning journal
 
 - **Decision:** begin with a local, synthetic GeoJSON response so parsing work and tests never depend on network availability.
@@ -56,4 +79,11 @@ What it does, in `src/earthquake_pipeline/extract.py`:
   - **Decision:** tests inject a fake HTTP function and a fake `sleep`, so retry and failure tests run offline in milliseconds.
   - **Result:** 17 tests passed (15 new). Live run for 2026-11-20 returned HTTP 200 on 1 attempt in 0.64 s: 307 events, 223,855 bytes. The Milestone 1 parser read all 307; none had a missing magnitude; the largest was M 5.6 (`us6000uc4v`, southeast of the Loyalty Islands).
   - **Observed in real data:** 13 of the 307 events have negative depth (above sea level). These are valid USGS values, so Milestone 3 validation must not reject them.
-- **Next:** Milestone 3, transformation: validate IDs, timestamps and coordinates; quarantine malformed records with reasons; keep a missing magnitude separate from an invalid one.
+- **2026-11-30 — Milestone 3 (learner skipped the Milestone 2 exercise).**
+  - **Decision:** set the validation bounds after profiling the real 2026-11-20 file (magnitude −1.26..5.6, depth −2.11..622.356 km, some values whole numbers), so real events aren't rejected.
+  - **Decision:** quarantine; never repair. Each rejected record keeps the original JSON and every reason, so one look shows everything wrong with it.
+  - **Decision:** `True` and numeric strings like `"4.5"` are invalid magnitudes. Guessing a type would hide upstream bugs.
+  - **Decision:** keep `type`, because the real data mixes earthquakes (297) with quarry blasts (5) and explosions (5). Reports can filter on it later.
+  - **Decision:** within one file, the newest `updated` wins. Milestone 4 applies the same rule across runs in DuckDB.
+  - **Result:** 50 tests passed (33 new). Synthetic malformed fixture: 8 in → 2 clean (1 with magnitude not reported), 4 quarantined with reasons, 2 duplicate revisions dropped. Real 2026-11-20 file: 307 in → 307 clean, 0 quarantined, 0 duplicates, window check on.
+- **Next:** Milestone 4, loading and reporting: idempotent DuckDB loads keyed on event ID (an older revision never overwrites a newer one), SQL summaries, a CSV file and a terminal report.
