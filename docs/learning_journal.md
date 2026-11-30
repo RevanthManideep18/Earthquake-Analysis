@@ -53,7 +53,15 @@ The learner skipped the Milestone 2 exercise.
 - **Real live run, 2026-11-21:** 301 events extracted on 1 attempt, 301 clean, 301 inserted, 0.81 s end to end. Largest: M 6.8 (`us6000ucij`, 105 km NE of Lospalos, Timor Leste), then M 6.7 (`us6000ucfm`, near Carhuamayo, Peru). Rerun: 301 unchanged.
 - **Real failure checks:** `run --date 2026-11-22 --limit 50` → `TruncationError`, exit 1, raw file kept with `outcome: TruncationError`, no processed files, database still 625 events. Future date → exit 1. `2026-02-30` → exit 2 (argument parser).
 
+- **Review:** the learner answered both questions correctly.
+  - The orchestrator coordinates order and timing while each stage owns its rules (validation in transform; writes and revision handling in load), which keeps rules easy to find, test and reuse without the full pipeline.
+  - To make status-only revisions useful: add USGS `status` to the clean record and table, let a newer `updated` replace the row, and keep deleted events as inactive rows. The cost grows with history: latest status only means a column, validation and tests; full history means more storage, revision logic and reports that separate current from past values.
+  - Points added in discussion: the loader already replaces the whole row on a newer `updated_at`, so it needs no change. USGS omits deleted events unless the request includes `includedeleted=true`. An event missing from a later response must not be treated as deleted; only an explicit `status: deleted` proves it. Full history fits an append-only `event_revisions` table plus an `events_current` view (SCD Type 2).
+- **Status:** all five milestones complete; all review questions answered. The hands-on exercises were skipped by choice.
+
 ## Possible next steps (beyond the brief)
+
+- Store USGS `status` and request `includedeleted=true`, so reviews and deletions become visible (see the Milestone 5 review above).
 
 - Backfill a date range by looping `run` over days (keeps each request bounded to one day).
 - Store more USGS fields (`magType`, `status`, `felt`, `tsunami`) so revisions that only change those become visible.
